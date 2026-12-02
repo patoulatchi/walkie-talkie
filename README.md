@@ -59,7 +59,7 @@ wheel. The menu bar icon lists every action next to the gesture that does it.
 
 - 🍏 Apple silicon only: the vendored projectM libraries are arm64.
 - 📦 [`victor-mac-kit`](https://github.com/victorrentea/victor-mac-kit) is fetched from GitHub on the first build, unless it is checked out next to this folder (then that copy is used).
-- 🔏 Without `CODESIGN_IDENTITY` the app is signed ad hoc, and macOS forgets the Accessibility grant on every rebuild; any local self-signed code-signing certificate fixes that.
+- 🔏 Keep a stable signing identity across builds: save the certificate name or SHA-1 from `security find-identity -v -p codesigning` in `~/.walkie-talkie/codesign-identity`, or set `CODESIGN_IDENTITY` to override it. Without either (or the legacy local certificate), the app is signed ad hoc and permissions can be lost after a rebuild. Switching from ad-hoc signing may require approving permissions once more.
 - 🔐 Grant **Accessibility**, **Screen Recording** and **Microphone** when asked. Open **Permissions…** in the Walkie Talkie menu to review access, jump to each System Settings pane, find the app for re-adding it, and restart safely. The window opens automatically if access is missing after an update.
 - 🗣️ Pick a recogniser from the menu: **ElevenLabs Scribe** (key in `~/.walkie-talkie/elevenlabs.env`), a **local Whisper** (`pip install mlx-whisper`, plus `ffmpeg`) or **Wispr Flow**.
 - 🧩 Optional, for picking elements in Chrome: `chrome://extensions` → Developer mode → **Load unpacked** → `chrome-extension/`.
@@ -272,3 +272,13 @@ About forty more `/test/*` routes drive every feature from a desk: see `.claude/
 ## Licence
 
 [The Unlicense](LICENSE): public domain. Take it, change it, ship it, sell it; no attribution required.
+
+### Spoken agent replies
+
+Enable **Speak Replies** in the menu to hear answers sent through `~/.local/bin/walkie-reply "Your answer"`.
+**Reply Voice** offers a preview, replay, stop, and a voice picker. **Automatic** matches the reply language and
+prefers the highest-quality installed voice. **Download Better Voices…** opens macOS voice settings; downloaded
+Enhanced and Premium voices become available in the picker. Speech runs locally and stops when dictation starts.
+
+Agent prompts always include the `walkie-reply` instruction, including prompts without screenshots or a question mark.
+The agent uses it only to answer an actual question. Explicit plain dictation keeps the transcribed words without that instruction.

@@ -9,6 +9,18 @@ paths:
 
 Rules for where a dictation goes and when it is written: the held prompt, the outbox line, the unbound hold (`awaitingBind`), the home folder, the clipboard, the send flight and the prompt panel's keys. Full history and reasoning: docs/journal.md — see the sections named after each rule below.
 
+## Explicit image legend (2026-10-24)
+
+- The prompt defines screenshot numbers, pointer tokens, and crop corners once. Coordinates are pixels in the original full-screen image, origin `(0,0)` at its top-left; crop corners are top-left → bottom-right, never coordinates in the resized copy or crop.
+- Every image reference spells out its complete filename after `📁/`. No suffix-only `-800px` or `-original.jpg` references. Folded rows keep the `screenshot-n` pattern and list the actual `n` values.
+- Crops may fold only when their original and small-copy names match the pattern and the small copies exist. Otherwise rows name the actual files, including collision suffixes; a missing small copy offers only the original.
+- `ArtifactLegendTests` exercises the real `artifactsClause` formatter with temporary sibling files, without recording or sending a prompt.
+
+## The `walkie-reply` hint is a menu switch (2026-11-18)
+
+- `questionHint` rides an agent prompt only while **Offer Voice Reply** is ticked (off by default,
+  `AppDelegate.offersVoiceReply`). Off, `terminalLine` / `replyAwareText` strip it; see `menu-bar.md`.
+
 ## When the outbox is written
 
 - **Write the JSONL line at delivery, never before.** `commit` returns into `holdForBind` *before* `Outbox.send`; a held sentence lives in memory and nowhere else, so a relay left unbound all day leaves no log behind it. Victor's 2026-08-27 choice stands: *"an outbox filled all day for a watcher that is usually not there is not a feature, it is a log of his private dictation."* → journal: *The outbox half of the 2026-08-27 decision stands*
@@ -227,12 +239,12 @@ panel that appears next to the mouse carrying the response … super important t
 *"if my mouse doesn't move, that should don't start any timer … having an X icon in the corner for
 me to dismiss it explicitly"*.
 
-- **Only a prompt with a `?` asks for it** — `terminalLine` adds `AppDelegate.questionHint`,
-  `[If I asked you a question, also run: walkie-reply "<the answer in ≤2 short sentences>" [--image <path> when a small picture says it better]. Only to answer me — never to ask me something, never to report work done.]`. Every other prompt pays nothing. **Narrowed 2026-10-08**: an agent
-  answered *"E oare posibil?"* (a request) by doing it, then `walkie-reply "Gata: …"` — Victor: *"nu
-  că au terminat … un pic abuz"*. Then, the same night: *"exclusiv când eu întreb ceva. Atât … Niciodată
-  să nu fie folosit ca să mă întrebe Claude pe mine ceva"* — **only the answer to his question; never
-  a question for him, never a completion notice.**
+- **Every nonempty agent prompt includes the reply instruction** (2026-10-24), including prompts
+  without screenshots and without `?`. Capture opt-in controls attachments, not the agent's ability
+  to answer. `terminalLine` and the caret prompt use the same `replyAwareText` rule; explicit plain
+  dictation remains unchanged. The instruction is added once and uses `~/.local/bin/walkie-reply`.
+  It asks for a short answer only when the user asks a question, never a completion announcement
+  or a question to the user. The agent judges intent; speech recognition punctuation is not a gate.
 - **Not when the sender is the terminal in front** (2026-10-13, Victor: *"if I'm focusing the window,
   don't use the reply pop-up"*): `POST /reply` asks `TerminalBinding.focusedTTY()` (Terminal.app's
   focused tab when Terminal is frontmost, or VS Code's terminal holding the caret) and, when it is the

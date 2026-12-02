@@ -716,11 +716,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return v != "0"
     }()
 
+    /// Keep the gesture's display while the microphone and live engine open.
+    private var captionScreenCaptured = false
+
     /// **The gesture that opens a microphone has been seen and the microphone
     /// has not.** Only a source whose recorder lives in another process has a
     /// gap here worth drawing — see `DictationSource.didMaybeBegin`.
     private var speculative = false {
-        didSet { if speculative, !oldValue { speculativeSince = CFAbsoluteTimeGetCurrent() } }
+        didSet {
+            if speculative, !oldValue { speculativeSince = CFAbsoluteTimeGetCurrent() }
+            if !speculative { captionScreenCaptured = false }
+        }
     }
 
     /// What was in front when the dictation started, for the message's `app`
@@ -1305,7 +1311,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Everything one outbox line is made of, kept together so it can be held
     /// back, released, or dropped as a unit.
-    private struct Message {
+    struct Message {
         let kind: String
         var voiceOnly = false
         /// `var`, because the panel can hand back a corrected transcript: a local
@@ -1492,6 +1498,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         micId = InputDevice.chosenId
         // `walkie-reply` reads it; made now, not at the first answer.
         _ = Self.replyToken
+        Self.installReplyHelper()
         ReplyPanel.watchShareZoom()
         ReplyPanel.onBind = { [weak self] tty in self?.rebindFromMenu(tty: tty, from: "the reply pop-up", fly: true) }
         ReplyPanel.isBound = { [weak self] tty in
@@ -1589,6 +1596,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             else { self.caretHalo.setStyleEverywhere(style) }
         }
         status.onPickHaloEngine = { [weak self] engine in self?.caretHalo.setEngine(engine) }
+        // Refresh immediately when power changes or the menu switch is toggled.
+        BatteryFx.watch { [weak self] in self?.syncBorrowedGestures() }
         status.onPickHaloVoice = { voice in
             UserDefaults.standard.set(voice.rawValue, forKey: HaloVoice.defaultsKey)
             VoicePrep.shared.refresh()
@@ -2058,6 +2067,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let text = (body["text"] as? String) ?? ""
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !images.isEmpty
             else { return (400, ["ok": false, "error": "text"]) }
+            DispatchQueue.main.async { ReplySpeech.shared.receive(text) }
             // **Which terminal asked** (Victor: *"do show what terminal asked
             // instead of 'walkie talkie'"*): the folder, then the task its tab
             // title carries — the spawn menu's own wording — else the tty.
@@ -2228,7 +2238,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let secs = min(max((body["seconds"] as? NSNumber)?.doubleValue ?? 3, 0.5), 10)
                 self?.status.popEngineMenuForTest(appearance: body["appearance"] as? String,
                                                   seconds: secs, at: NSPoint(x: x, y: y),
-                                                  main: (body["menu"] as? String) == "main")
+                                                  main: (body["menu"] as? String) == "main",
+                                                  replyVoice: (body["menu"] as? String) == "reply-voice")
             }
         }
         picker.onTestPasteHint = { [weak self] in
@@ -3212,7 +3223,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let trusted = AXIsProcessTrusted()
-        let tapped = hotkeys.start()
+        // **No tap while shooting the state pages** (2026-10-21). The photo run
+        // is a second process beside the installed app — `SingleInstance` never
+        // matches it (no bundle id, another executable) — and a tap created later
+        // sits at the head of the session's chain: for the ~27 s of a shoot, every
+        // side-button gesture went to the debug copy, which recorded him with its
+        // own engine on windows parked off-screen while the real app saw nothing.
+        // Victor, 17:07: *"I was pressing the dictation and had to restart"*.
+        let tapped = RelayWindow.shooting ? false : hotkeys.start()
         // **The firewall proves itself** — at launch, and after every wake, the
         // two moments a tap is most likely to be enabled and dead. A dead tap
         // under an always-on drop is not a dead hotkey, it is Wispr's next
@@ -3249,7 +3267,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // is not `ro.victorrentea.wispr-relay`, no checkbox anywhere will help and
         // the fix is `./build-app.sh`, not System Settings.
         Log.info("accessibility trusted=\(trusted) eventTap=\(tapped) bundle=\(Bundle.main.bundleIdentifier ?? "<none>")")
-        if !trusted || !tapped {
+        if (!trusted || !tapped) && !RelayWindow.shooting {
             DispatchQueue.main.async { [weak self] in
                 self?.overlay.flash("⚠️ grant Accessibility to Walkie Talkie", duration: 15)
             }
@@ -3751,6 +3769,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func dictationMaybeBeginning(_ why: String) {
         let t0 = CFAbsoluteTimeGetCurrent()
         guard !listening, !speculative else { return }
+        if !captionScreenCaptured { overlay.liveCaption.captureDictationScreen() }
+        captionScreenCaptured = true
         speculative = true
         transcriptDisowned = false
         endSettling(reason: "a new dictation started", quiet: true)
@@ -3771,6 +3791,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// means.
     private func dictationBegan() {
         guard !listening else { return }
+        if !captionScreenCaptured { overlay.liveCaption.captureDictationScreen() }
+        captionScreenCaptured = false
         // **The sentence this microphone is** (Q12). A live one still here was
         // not parked by `startDictation`, so nothing is waiting for it.
         if let stale = liveSentence, !stale.finished {
@@ -4428,8 +4450,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // `cleanSentence`: the forward click's is the terminal's whole
             // envelope, the back click's is the words alone, anything else keeps
             // the old caret envelope.
-            let line = clean ? cleanLine(words: result.text)
-                             : caretLine(words: result.text, full: prompt)
+            let envelope = clean ? cleanLine(words: result.text)
+                                 : caretLine(words: result.text, full: prompt)
+            let line = Self.replyAwareText(envelope, isAgentPrompt: !plainCaret)
             // **Addressed, when the source says so.** A recogniser that opens
             // windows of its own can be holding the keyboard at this instant —
             // see `DictationResult.focusPid` — and the pid it remembered is the
@@ -5880,7 +5903,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 overlay.flash(AutoLocal.wisprBusyFlash, duration: 3)
             }
         }
+        overlay.liveCaption.captureDictationScreen()
+        captionScreenCaptured = true
+        ReplySpeech.shared.setDictating(true)
         if let why = source.start() {
+            captionScreenCaptured = false
+            ReplySpeech.shared.setDictating(false)
             if borrowedForWispr { returnBorrowedEngine("the start was refused") }
             cleanSentence = false
             quickAsk = false
@@ -6440,7 +6468,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                             String(text.prefix(80)).replacingOccurrences(of: "\n", with: " ")))
             paint(force: true)
         }, end: {
-            ReplyPanel.finishLive(question: token)
+            if ReplyPanel.finishLive(question: token), !answer.hasPrefix("⚠️") {
+                ReplySpeech.shared.receive(ReplyPanel.plain(answer))
+            }
             checked?(searched, reviewed)
         })
         QuickAsk.shared.ask(asked, images: images, history: history, checks: checks, onText: { text in
@@ -7479,6 +7509,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // ring and the settle and does not care where the words are going.
         hotkeys.ownDictation = listening || source.isRecording || speculative || settling
         hotkeys.ownMicOpen = listening || source.isRecording || speculative
+        ReplySpeech.shared.setDictating(hotkeys.ownMicOpen || wisprSource.isRecording)
         hotkeys.sentenceQueueAccepts = Self.sentenceQueueOn && queueRefusal() == nil
         // **A plain dictation attaches nothing; a prompt attaches everything**
         // (2026-10-08). Victor: *"If I am in plain dictation mode, there
@@ -7624,19 +7655,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // while he asks, then the collapse into the pointer — no rewind, no
         // coast, no heads (`CaretHalo.quick`). Its words are typed nowhere.
         caretHalo.quick = quickAsk
-        caretHalo.setRewind(settling && !listening && !speculative && !quickAsk,
+        let fxHeld = BatteryFx.holdsEffects
+        caretHalo.setRewind(settling && !listening && !speculative && !quickAsk && !fxHeld,
                             take: settleTake, estimate: settleEstimate)
-        caretHalo.setDelivering(settling && settlingAtCaret && !quickAsk)
+        caretHalo.setDelivering(settling && settlingAtCaret && !quickAsk && !fxHeld)
         // **The ring stays up through the settle, fading** (2026-09-22) — every
         // destination, not only the caret: *"lasă animația să-și continue
         // mersul cât transcrierea e în curs"*. `setCoasting` before `setActive`,
         // like `setDelivering`, so the ring is told to fade rather than to go.
-        let coasting = settling && !listening && !speculative && !quickAsk
+        let coasting = settling && !listening && !speculative && !quickAsk && !fxHeld
         caretHalo.setCoasting(coasting, estimate: settleEstimate)
         // **The halo dial listens exactly while the ring is up** (2026-09-20)
         // — the same expression, pushed into the tap here so the gesture and
         // the ring cannot come to mean two different things by *dictating*.
-        hotkeys.haloUp = listening || speculative || wisprHearing || coasting
+        hotkeys.haloUp = !fxHeld && (listening || speculative || wisprHearing || coasting)
         // **Which effect this sentence wears** (2026-09-21) — Tunnel at the
         // caret, Tendrils bound, Sparks into a new claude, Cauldron for a
         // dictation Wispr Flow is running on its own, each of the four his own
@@ -7656,8 +7688,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // said does not quietly pull an F7 preview off the screen; and on
         // every sync while it is up, so a ⌘⌃B made mid-sentence changes the
         // dress the way it changes the arrow.
-        let ringUp = listening || speculative || wisprHearing || coasting
-        if ringUp {
+        let ringWanted = listening || speculative || wisprHearing || coasting
+        let ringUp = ringWanted && !fxHeld
+        if ringWanted {
             // **`cleanSentence` wears the clean dictation's dress too** (2026-09-25,
             // Victor: *"you did not preserve the effect that happened when it's a
             // clean dictation"*). On Wispr the back click's sentence was Wispr's
@@ -7669,7 +7702,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 : atCaret ? .caret
                 : spawnPending ? .spawn
                 : isBound ? .bound : .caret
-            caretHalo.setDestination(destination)
+            if ringUp { caretHalo.setDestination(destination) }
             overlay.prompting = destination != .wispr && destination != .quick
             overlay.asking = quickAsk
         }
@@ -7680,7 +7713,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The showing is five seconds (`PasteHint.hold`), so this
         // fires only when he starts again straight after a delivery — and then
         // the ring is going up at the same pointer the hint is hanging under.
-        if ringUp { pasteHint.hide() }
+        if ringWanted { pasteHint.hide() }
         // **The music pauses for every dictation, and so reads `listening`, not
         // `live`.** It hung off `live` until 2026-09-03, on the argument that an
         // unbound dictation is Victor talking into some other app and none of the
@@ -8334,6 +8367,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                            "row": overlay.localNowRowText ?? NSNull()] as [String: Any]
         // The auto fallback (2026-09-28): {on, budget, since, fired, left, engine, samples, wispr…}.
         out["localAuto"] = describeAutoLocal()
+        out["replySpeech"] = ReplySpeech.shared.describe()
         out["autosend"] = autosend
         // Q12 (batch 6): the sentences in flight, oldest first — {id, state, target, startedAt, take, waiting}.
         out["sentences"] = describeSentences()
@@ -8357,6 +8391,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         out["wisprLive"] = wisprSource.testDescribe()
         out["pasteboard"] = PasteboardTimeline.describe()
         out["autoAttach"] = AutoAttach.describe
+        out["fxOnBattery"] = BatteryFx.describe
         return out
     }
 
@@ -9013,10 +9048,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// explain what a field called `screen` is for.
     /// **A dictated question asks for a short answer back** (2026-10-07, Victor:
     /// *"when I am asking directly a question, there should be a way that the
-    /// agent is able to reach me back … very briefly"*). Only on a prompt with a
-    /// `?` in it — every other prompt pays nothing. `walkie-reply` (`bin/`,
-    /// linked into `~/bin`) posts to `POST /reply`, and `ReplyPanel` shows it
-    /// beside the pointer.
+    /// agent is able to reach me back … very briefly"*). Since 2026-10-24 every
+    /// agent prompt carries the instruction, even without a capture or `?`.
+    /// `~/.local/bin/walkie-reply` posts to `POST /reply`; the agent decides
+    /// whether the user actually asked a question.
     ///
     /// **An answer, or a question it is blocked on — never "done"** (2026-10-08).
     /// *"E oare posibil?"* over a request was answered by doing it and then
@@ -9026,7 +9061,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// task. Then, minutes later, narrower still: *"exclusiv când eu întreb
     /// ceva. Atât. … Niciodată să nu fie folosit ca să mă întrebe Claude pe mine
     /// ceva."* — his question in, its answer out; nothing else rides it.
-    static let questionHint = "[If I asked you a question, also run: walkie-reply \"<the answer in ≤2 short sentences>\" [--image <path> when a small picture says it better]. Only to answer me — never to ask me something, never to report work done.]"
+    private static func installReplyHelper() {
+        guard let helper = Bundle.main.url(forResource: "walkie-reply", withExtension: nil) else { return }
+        let fm = FileManager.default
+        let directory = fm.homeDirectoryForCurrentUser.appendingPathComponent(".local/bin")
+        let link = directory.appendingPathComponent("walkie-reply")
+        guard !fm.fileExists(atPath: link.path),
+              (try? fm.destinationOfSymbolicLink(atPath: link.path)) == nil else { return }
+        do {
+            try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+            try fm.createSymbolicLink(at: link, withDestinationURL: helper)
+        } catch { Log.error("Could not install walkie-reply: \(error.localizedDescription)") }
+    }
+
+    /// **Offer Voice Reply** (2026-11-18): the menu switch that decides whether
+    /// agent prompts carry `questionHint` at all. Off by default — most prompts
+    /// never use the reply, and off means the prompt never mentions it.
+    static let offersVoiceReplyKey = "offerVoiceReply"
+    static var offersVoiceReply: Bool {
+        get { UserDefaults.standard.bool(forKey: offersVoiceReplyKey) }
+        set { UserDefaults.standard.set(newValue, forKey: offersVoiceReplyKey) }
+    }
+
+    /// The text with every `questionHint` taken out, and the blank lines it stood on.
+    static func withoutQuestionHint(_ text: String) -> String {
+        guard text.contains(questionHint) else { return text }
+        return text.replacingOccurrences(of: "\n*" + NSRegularExpression.escapedPattern(for: questionHint),
+                                         with: "", options: .regularExpression)
+    }
+
+    static let questionHint = "[If I asked you a question, also run: ~/.local/bin/walkie-reply \"<the answer in ≤2 short sentences>\" [--image <path> when a small picture says it better]. Only to answer me — never to ask me something, never to report work done.]"
 
     /// **What a Replace Wispr dictation actually pastes: the words, and only
     /// what he deliberately attached** (2026-09-08).
@@ -9524,15 +9588,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private static func terminalLine(_ m: Message) -> String {
-        if m.voiceOnly { return m.text ?? "" }
+    /// Reply instructions belong to agent prompts, independently of captures and punctuation.
+    /// Explicit plain dictation remains byte-for-byte what was spoken.
+    static func replyAwareText(_ text: String, isAgentPrompt: Bool) -> String {
+        guard offersVoiceReply else { return withoutQuestionHint(text) }
+        guard isAgentPrompt, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              !text.contains(questionHint) else { return text }
+        return text + "\n\n" + questionHint
+    }
+
+    static func terminalLine(_ m: Message) -> String {
+        let line = composeTerminalLine(m)
+        return offersVoiceReply ? line : withoutQuestionHint(line)
+    }
+
+    private static func composeTerminalLine(_ m: Message) -> String {
+        if m.voiceOnly {
+            return replyAwareText(m.text ?? "", isAgentPrompt: m.kind == "dictation")
+        }
         var parts: [String] = []
         if let text = m.text, !text.isEmpty { parts.append(leading(m) + text) }
         if m.kind == "dictation", let text = m.text, !text.isEmpty {
             // **`[voice: hesitant]` / `[voice: tense]`, beside the words, or
             // nothing** (2026-09-27) — what the transcript lost, never a number.
             if let tag = m.affect?.verdict.tag { parts.append(tag) }
-            if text.contains("?") { parts.append(questionHint) }
+            if offersVoiceReply, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               !text.contains(questionHint) { parts.append(questionHint) }
         }
         parts.append(contentsOf: selectionsClause(m.selection, at: m.selectionAt,
                                                   source: m.selectionSource,
@@ -9677,9 +9758,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     ///
     /// ```
     /// [📁=$WALKIE_SHOTS/2026-09-19-17-32-15/17-33-02]
-    /// [📸n = 📁/screenshot-n-800px.jpg, or -original.jpg at 3456x2234px]
+    /// [📸n = 📁/screenshot-n-800px.jpg; original: 📁/screenshot-n-original.jpg at 3456x2234px; n=0,1]
     /// [📸3✂️ = user-selected area between corners (x,y) (900,345)→(2594,574) at
-    ///  📁/screenshot-3.jpg; full screen available at -800px and -original.jpg]
+    ///  📁/screenshot-3.jpg; full screen: 📁/screenshot-3-800px.jpg; original: 📁/screenshot-3-original.jpg at 3456x2234px]
     /// [chrome-selection-1 = div.wrap > h1 at https://…]
     /// ```
     ///
@@ -9737,7 +9818,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return ShotMarker.Token.shot(n, mouse: m.mice[screen] ?? nil, auto: true) + "\n"
     }
 
-    private static func artifactsClause(_ m: Message) -> [String] {
+    static func artifactsClause(_ m: Message) -> [String] {
         let frames = ([m.screen].compactMap { $0 } + m.paths)
         let films = m.films.filter { $0.sheet != nil }
         guard !frames.isEmpty || !films.isEmpty || !m.elements.isEmpty else { return [] }
@@ -9746,6 +9827,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             .deletingLastPathComponent
         var rows: [String] = []
         if let dir = dir { rows.append("[📁=\(shotsRootAbbreviated(dir))]") }
+        if frames.contains(where: { m.areas[$0] != nil || m.mice[$0] != nil }) {
+            rows.append("[📸 legend: n = screenshot number; 🖱️@x:y = pointer position; "
+                + "✂️x1,y1→x2,y2 = selected crop, top-left→bottom-right. "
+                + "Coordinates are pixels in the original full-screen image, "
+                + "with (0,0) at its top-left corner, not in the resized image or crop.]")
+        }
 
         func name(_ path: String) -> String {
             "📁/" + ((path as NSString).lastPathComponent)
@@ -9753,6 +9840,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         func size(_ path: String) -> String {
             guard let size = m.sizes[path] ?? nil else { return "full resolution" }
             return "\(Int(size.width))x\(Int(size.height))px"
+        }
+        func fullScreenFiles(_ path: String) -> String {
+            let handed = ScreenCapture.handover(for: path)
+            if handed == path { return "full screen (original): \(name(path)) at \(size(path))" }
+            return "full screen: \(name(handed)); original: \(name(path)) at \(size(path))"
         }
         /// `at 0:08` for a token the words could not carry, and nothing at all
         /// for one they did. **Two sets, because the numbers are two
@@ -9844,7 +9936,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard inlinedAreas.count > 1,
                   Set(inlinedAreas.map { size($0.path) }).count == 1,
                   inlinedAreas.allSatisfy({ ($0.path as NSString).lastPathComponent
-                      == "screenshot-\($0.n)-original.jpg" }) else { return [] }
+                      == "screenshot-\($0.n)-original.jpg"
+                      && (ScreenCapture.handover(for: $0.path) as NSString).lastPathComponent
+                      == "screenshot-\($0.n)-\(ScreenCapture.handoverWidth)px.jpg" }) else { return [] }
             return Set(inlinedAreas.map { $0.path })
         }()
         let inlinedAreaPaths = Set(inlinedAreas.map { $0.path })
@@ -9853,16 +9947,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             guard let n = ScreenCapture.number(of: path) else { continue }
             if areaFoldable.contains(path) {
                 if path == inlinedAreas.first?.path {
-                    rows.append("[📸n✂️ = user-selected area between corners (x,y) given in its token, "
-                        + "cut out at 📁/screenshot-n.jpg; full screen available at -800px and "
-                        + "-original.jpg at \(size(path))]")
+                    let numbers = inlinedAreas.map { String($0.n) }.joined(separator: ",")
+                    rows.append("[📸n✂️ = user-selected area between corners (x,y) given in its token; "
+                        + "n=\(numbers); crop: 📁/screenshot-n.jpg; "
+                        + "full screen: 📁/screenshot-n-\(ScreenCapture.handoverWidth)px.jpg; "
+                        + "original: 📁/screenshot-n-original.jpg at \(size(path))]")
                 }
                 continue
             }
             if inlinedAreaPaths.contains(path), let cut = ScreenCapture.zoom(for: path) {
                 rows.append("[\(ShotMarker.Token.key(shot: n, area: true)) = "
                     + "user-selected area between corners (x,y) given in its token, "
-                    + "cut out at \(name(cut)); full screen available at -800px and -original.jpg at \(size(path))]")
+                    + "cut out at \(name(cut)); \(fullScreenFiles(path))]")
                 continue
             }
             // `shotOffsets` is built as `[screen] + paths`, the same list being
@@ -9876,8 +9972,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     // **No `at 800px width` since 2026-09-29** (Victor's edit):
                     // 12/12 fresh agents still read 800 as the width from the
                     // name and the original's size (`evals/envelope-width/`).
-                    rows.append("[📸n = 📁/screenshot-n-\(ScreenCapture.handoverWidth)px.jpg, "
-                        + "or -original.jpg at \(size(path))]")
+                    let numbers = plain.map { String($0.n) }.joined(separator: ",")
+                    rows.append("[📸n = 📁/screenshot-n-\(ScreenCapture.handoverWidth)px.jpg; "
+                        + "original: 📁/screenshot-n-original.jpg at \(size(path)); n=\(numbers)]")
                 }
                 if let said = said { rows.append("[\(said)]") }
                 continue
@@ -9892,15 +9989,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     + "user-drawn MOVE: the box between corners (x,y) "
                     + "(\(Int(box.minX)),\(Int(box.minY)))→(\(Int(box.maxX)),\(Int(box.maxY))) "
                     + "should move to the box (\(Int(to.minX)),\(Int(to.minY)))→(\(Int(to.maxX)),\(Int(to.maxY))); "
-                    + "the first box cut out at \(name(cut)); full screen available at -800px and -original.jpg at \(size(path))]")
+                    + "the first box cut out at \(name(cut)); \(fullScreenFiles(path))]")
             } else if let box = m.areas[path] ?? nil, let cut = ScreenCapture.zoom(for: path) {
                 rows.append("[\(ShotMarker.Token.key(shot: n, area: true)) = "
                     + "user-selected area between corners (x,y) "
                     + "(\(Int(box.minX)),\(Int(box.minY)))→(\(Int(box.maxX)),\(Int(box.maxY))) "
-                    + "at \(name(cut)); full screen available at -800px and -original.jpg at \(size(path))]")
+                    + "at \(name(cut)); \(fullScreenFiles(path))]")
             } else {
-                rows.append("[\(said ?? ShotMarker.Token.key(shot: n, area: false)) = "
-                    + "\(handed), or -original.jpg at \(size(path))]")
+                let original = name(path)
+                let files = handed == original ? "\(original) at \(size(path))"
+                    : "\(handed); original: \(original) at \(size(path))"
+                rows.append("[\(said ?? ShotMarker.Token.key(shot: n, area: false)) = \(files)]")
             }
         }
 
@@ -11995,7 +12094,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 self.hotkeys.promptHeld = true
                 // **The effect flies into the panel and stays over it,
                 // see-through, until it goes** (2026-10-07) — `CaretHalo.dock`.
-                self.caretHalo.dock { [weak self] in self?.overlay.sentPromptFrame }
+                if !BatteryFx.holdsEffects { self.caretHalo.dock { [weak self] in self?.overlay.sentPromptFrame } }
             } else {
                 self.commit(message)
             }

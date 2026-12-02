@@ -86,5 +86,40 @@ class RecognitionLanguageTests(unittest.TestCase):
                 self.assertEqual(self.transcribe()["language"], "fr")
 
 
+class AlignmentHeadTests(unittest.TestCase):
+    def heads_for(self, layers, heads, mels):
+        source = Path(__file__).resolve().parents[1] / "helpers/whisper_helper.py"
+        tree = ast.parse(source.read_text())
+        names = {"TURBO_ALIGNMENT_HEADS", "LARGE_V3_ALIGNMENT_HEADS"}
+        definitions = [node for node in tree.body if
+                       isinstance(node, ast.FunctionDef) and node.name == "use_alignment_heads"
+                       or isinstance(node, ast.Assign) and any(
+                           isinstance(target, ast.Name) and target.id in names for target in node.targets)]
+        selected = []
+        model = types.SimpleNamespace(dims=types.SimpleNamespace(
+            n_text_layer=layers, n_text_head=heads, n_mels=mels),
+            set_alignment_heads=selected.append)
+        ns = dict(ALIGNMENT="official", MODEL="test", sys=sys,
+                  ModelHolder=types.SimpleNamespace(get_model=lambda *args: model),
+                  mx=types.SimpleNamespace(float16="float16"),
+                  np=types.SimpleNamespace(array=lambda value: value))
+        exec(compile(ast.Module(body=definitions, type_ignores=[]), str(source), "exec"), ns)
+        ns["use_alignment_heads"]()
+        return selected
+
+    def test_large_v3_uses_its_ten_alignment_heads(self):
+        selected = self.heads_for(32, 20, 128)
+        self.assertEqual(len(selected[0]), 10)
+        self.assertIn([25, 6], selected[0])
+
+    def test_turbo_keeps_its_six_alignment_heads(self):
+        selected = self.heads_for(4, 20, 128)
+        self.assertEqual(len(selected[0]), 6)
+        self.assertIn([3, 14], selected[0])
+
+    def test_large_v2_is_not_given_large_v3_alignment(self):
+        self.assertEqual(self.heads_for(32, 20, 80), [])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

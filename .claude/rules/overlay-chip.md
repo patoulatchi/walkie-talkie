@@ -29,7 +29,7 @@ Full history and reasoning: docs/journal.md — see the sections named after eac
   deleting one. **Never edit `docs/overlay-states.html` by hand** — it is overwritten on the next
   run. The catalogue, order, sections and prose live in `OverlayStates.swift`; the pictures are the
   real views drawing themselves through `RelayWindow.snapshot`; `build-overlay-states.py` only
-  lays them out. The script stands the installed app down (`SingleInstance`) and puts it back.
+  lays them out. Since 2026-10-24 the fork runs a dedicated offscreen renderer from `main.swift`; it starts no dictation services and leaves the installed app running.
   → journal: *The overlay's states are photographed, and the page is part of the change*
 - **The shoot shows nothing on his screens** (2026-10-08, Victor: *"mereu mă frânez din a dicta, stau și mă uit la ele … îmi apare și în jurul mouse-ului"*). Under `RELAY_SHOOT`, `Offstage` (installed from `main.swift`) swizzles every `NSWindow` frame setter and order-front to shift the window 12 000 pt left of where it was asked — the chip, the panel's corner, the hint bar, the halo, every flight — and `StatusItem` hides its menu-bar item. Snapshots are `cacheDisplay`, which needs a window, not a visible one. Measured with a `CGWindowList` watcher over a whole shoot: 0 windows on a display (the menu-bar item, 5 × 37, before it was hidden). It also stopped his typing leaking into the `prompt-editing` field (`gol'l` in the old picture).
 - **A row whose string carries a picture is measured off the label, never off the font** (2026-09-19). `measure(_:font:)` knows one font and cannot answer for a run that is an image, so `rowWidth` is gone and both the engine row and the ⌘-pick row call `sizeToFit`. Measured on the real chip the day the microphone glyph shipped: the row asked for **158** and needed **161.5** drawn — and a label 3.5pt short does not lose 3.5 points off the end, it drops the whole tail, so `Listening(🎙️/E)...` reached Victor as `Listening(🎙️/`. The transcribing row measures the same way — through `statusLines` → `hintRows` → `sizeToFit` — which is why the engine logo could move onto it without a second width bug. → journal: *The chip says which microphone, and the menu picks it (2026-09-19)*
@@ -176,8 +176,10 @@ yields to `--label`).
 ## `Listening...` and `Transcribing...`
 
 - **The live caption is not on the chip since 2026-09-26** — it is `LiveCaptionBand`, a click-through
-  band across the top of **the Retina** (below the menu bar; since 2026-10-05, *"mereu pe retina,
-  indiferent unde pornesc dictarea"* — the pointer's screen before, and still with the lid closed), white text with a black
+  band across the top of **the display under the pointer when dictation starts** (below the menu
+  bar; 2026-10-24, supersedes the upstream Retina-only preference). Capture the display before
+  the live engine opens, retain it for the recording, and fall back to the pointer's current
+  display if it disconnects before opening. White text with a black
   outline and shadow, like a film subtitle. Victor: *"îl scoți așadar din tooltip"*. **Never put it
   back on the chip.** → journal: *The live caption is a subtitle band (2026-09-26)*
 - **Two lines that roll up, since 2026-09-28** (*"Not very happy with how they look, scrolling text

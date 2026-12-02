@@ -165,6 +165,7 @@ cp "$BIN" "$MACOS/$APP_NAME"
 mkdir -p "$CONTENTS/Resources"
 cp "$DIR/helpers/whisper_helper.py" "$CONTENTS/Resources/whisper_helper.py"
 cp "$DIR/helpers/word_onsets.py" "$CONTENTS/Resources/word_onsets.py"
+cp "$DIR/helpers/walkie-reply" "$CONTENTS/Resources/walkie-reply"
 # The search field on `Rebind to…` runs this one, on a pause in his typing, over
 # Claude Code's session journals. Same two-place lookup as the two above.
 cp "$DIR/helpers/session_search.py" "$CONTENTS/Resources/session_search.py"
@@ -278,7 +279,15 @@ fail() { echo "❌ $1" >&2; echo "   $FINAL_APP left untouched." >&2; exit 1; }
 PLIST_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$CONTENTS/Info.plist" 2>/dev/null || true)"
 [ "$PLIST_ID" = "$BUNDLE_ID" ] || fail "Info.plist says CFBundleIdentifier=$PLIST_ID, expected $BUNDLE_ID"
 
+# Keep the machine's signing choice outside the repository. A configured
+# identity must keep working: codesign failure stops the build instead of
+# silently replacing an approved app with a new ad-hoc identity.
 SIGNING_IDENTITY="${CODESIGN_IDENTITY:-}"
+SIGNING_IDENTITY_FILE="${WALKIE_HOME:-$HOME/.walkie-talkie}/codesign-identity"
+if [ -z "$SIGNING_IDENTITY" ] && [ -f "$SIGNING_IDENTITY_FILE" ]; then
+    SIGNING_IDENTITY="$(head -n 1 "$SIGNING_IDENTITY_FILE" | tr -d '\r\n')"
+    [ -n "$SIGNING_IDENTITY" ] || fail "configured signing identity is empty: $SIGNING_IDENTITY_FILE"
+fi
 if [ -z "$SIGNING_IDENTITY" ]; then
     if security find-identity -v -p codesigning | grep -Fq "Victor Addons Local Code Signing"; then
         SIGNING_IDENTITY="Victor Addons Local Code Signing"

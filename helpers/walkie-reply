@@ -4,7 +4,7 @@
 `--image` (2026-10-09, repeatable): a small picture rides the answer — thumbnails under
 the words, as many as fit; a click opens one full size. PNG/JPEG/GIF/TIFF/HEIC/PDF.
 
-A prompt he dictated with a `?` in it carries the footer line
+Every agent prompt, with or without captures or question punctuation, carries the footer line
 `[If I asked you a question, also run: walkie-reply "<the answer in ≤2 short sentences>". Only to answer me — never to ask me something, never to report work done.]`
 (narrowed 2026-10-08: a "done, refresh Gmail" after a request phrased as a question
 was a modal he had no need of).

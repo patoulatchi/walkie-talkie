@@ -145,8 +145,18 @@ if let spec = ProcessInfo.processInfo.environment["WT_HALO_DEMO"] {
     CaretHalo.demo(seconds: Double(spec) ?? 20)
 }
 
-// The states catalogue is shot with every window off the displays — `Offstage`.
-if ProcessInfo.processInfo.environment["RELAY_SHOOT"] != nil { Offstage.install() }
+// A snapshot is a renderer, not a second dictation app. Bypass AppDelegate
+// startup entirely: no event tap, microphone service, recovery-audio cleanup,
+// binding marker, or model worker may touch the running app's session.
+if let directory = ProcessInfo.processInfo.environment["RELAY_SHOOT"] {
+    Offstage.install()
+    let renderer = NSApplication.shared
+    renderer.setActivationPolicy(.accessory)
+    let overlay = RelayWindow()
+    OverlayStates.shoot(overlay: overlay, into: directory)
+    withExtendedLifetime(overlay) { renderer.run() }
+    exit(0)
+}
 
 let app = NSApplication.shared
 // **`.regular`, so it is in the Dock with a running dot under it** (Victor,

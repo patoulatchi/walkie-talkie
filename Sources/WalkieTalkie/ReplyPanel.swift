@@ -7,7 +7,7 @@ import AppKit
 /// to do … there should be a way that the agent is able to reach me back … a
 /// bit of a panel that appears next to the mouse carrying the response of the
 /// model … I'm going to answer by just dictating more … it's super important to
-/// be brief."* A prompt with a `?` in it carries one more footer line asking for
+/// be brief."* An agent prompt carries a footer line asking for
 /// `walkie-reply "…"` (`AppDelegate.questionHint`); the script posts here through
 /// `POST /reply` with the token in `~/.walkie-talkie/reply-token`.
 ///
@@ -333,7 +333,12 @@ enum ReplyPanel {
     }
 
     /// The quick answer is complete: the pop-up stays, as any other.
-    static func finishLive(question token: Int) { if liveToken == token { liveOpen = false } }
+    @discardableResult
+    static func finishLive(question token: Int) -> Bool {
+        guard liveToken == token, liveOpen else { return false }
+        liveOpen = false
+        return true
+    }
 
     /// The ✕ took down a ⚡ pop-up still being written — its checks stop (`QuickAsk.cancel`).
     static var onLiveDismissed: (() -> Void)?

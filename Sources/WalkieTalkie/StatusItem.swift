@@ -700,6 +700,18 @@ final class StatusItem: NSObject, NSMenuDelegate {
         haloItem.title = Self.haloFx
         haloSubmenu.removeAllItems()
         haloSubmenu.autoenablesItems = false
+        // **`Disable on Battery`, first and ticked by default** (2026-10-20,
+        // Victor: *"On the battery I should not see any animation on my
+        // desktop. It eats the battery."*) — `BatteryFx`. The tooltip says
+        // whether it is holding them right now.
+        let battery = NSMenuItem(title: "Disable on Battery", action: #selector(batteryFxClicked), keyEquivalent: "")
+        battery.target = self
+        battery.image = BatteryFx.isOn ? Self.symbolIcon("checkmark") : Self.blankIcon
+        battery.toolTip = BatteryFx.holdsEffects
+            ? "On battery now — no effects are drawn until the Mac is plugged in."
+            : "No effects are drawn while the Mac runs on battery\(BatteryFx.onBattery ? " (it is on battery now)" : "")."
+        haloSubmenu.addItem(battery)
+        haloSubmenu.addItem(.separator())
         for (destination, pick) in zip(HaloDestination.allCases, picks) {
             let row = NSMenuItem(title: "\(destination.title): \(pick.menuTitle)", action: nil, keyEquivalent: "")
             let list = NSMenu()
@@ -810,6 +822,11 @@ final class StatusItem: NSObject, NSMenuDelegate {
             row.image = voice == current ? Self.symbolIcon("checkmark") : Self.blankIcon
             haloVoiceSubmenu.addItem(row)
         }
+    }
+
+    @objc private func batteryFxClicked() {
+        BatteryFx.set(!BatteryFx.isOn)
+        applyHaloRow()
     }
 
     @objc private func haloVoicePicked(_ sender: NSMenuItem) {
@@ -1196,6 +1213,22 @@ final class StatusItem: NSObject, NSMenuDelegate {
         haloItem.submenu = haloSubmenu
         applyHaloRow()
         menu.addItem(haloItem)
+
+        speakReplies.action = #selector(speakRepliesClicked)
+        speakReplies.target = self
+        speakReplies.toolTip = "Read agent replies aloud. Turning this off stops speech immediately."
+        replyVoiceItem.image = Self.symbolIcon("speaker.wave.2")
+        replyVoiceItem.submenu = replyVoiceMenu
+        replyVoiceMenu.autoenablesItems = false
+        applyReplySpeechRows()
+        menu.addItem(speakReplies)
+        menu.addItem(replyVoiceItem)
+
+        offerVoiceReply.action = #selector(offerVoiceReplyClicked)
+        offerVoiceReply.target = self
+        offerVoiceReply.toolTip = "Add the walkie-reply instruction to agent prompts, so the agent can answer your questions in a pop-up."
+        applyOfferVoiceReplyIcon()
+        menu.addItem(offerVoiceReply)
 
         autosend.action = #selector(autosendClicked)
         autosend.target = self
@@ -1839,9 +1872,10 @@ final class StatusItem: NSObject, NSMenuDelegate {
     /// same way, refreshed as `menuWillOpen` would — for a row renamed there
     /// (`𝓯𝔁`) to be reviewed in both themes too.
     func popEngineMenuForTest(appearance: String?, seconds: TimeInterval, at point: NSPoint,
-                              main: Bool = false) {
+                              main: Bool = false, replyVoice: Bool = false) {
         applyEngineRow()
-        var source = engineSubmenu
+        applyReplySpeechRows()
+        var source = replyVoice ? replyVoiceMenu : engineSubmenu
         if main, let menu = item.menu {
             menuWillOpen(menu)
             source = menu
@@ -2362,6 +2396,7 @@ final class StatusItem: NSObject, NSMenuDelegate {
         // Devices come and go while the app runs, and the only moment this list
         // has to be right is the moment he is looking at it.
         applyMicRow()
+        applyReplySpeechRows()
         applyHaloRow()
         applyHaloEngineRow()
         applyHaloVoiceRow()
@@ -2494,6 +2529,90 @@ final class StatusItem: NSObject, NSMenuDelegate {
     }
 
     private let squelch = NSMenuItem(title: StartChime.menuTitle, action: nil, keyEquivalent: "")
+
+    private let speakReplies = NSMenuItem(title: "Speak Replies", action: nil, keyEquivalent: "")
+    private let replyVoiceItem = NSMenuItem(title: "Reply Voice", action: nil, keyEquivalent: "")
+    private let replyVoiceMenu = NSMenu()
+
+    private func applyReplySpeechRows() {
+        let speech = ReplySpeech.shared
+        speakReplies.image = speech.isEnabled ? Self.symbolIcon("checkmark") : Self.blankIcon
+        let voices = speech.voices
+        let selected = voices.first { $0.id == speech.selectedVoice }
+        replyVoiceItem.title = "Reply Voice: \(selected?.name ?? "Automatic")"
+        replyVoiceMenu.removeAllItems()
+        func action(_ title: String, _ selector: Selector, icon: String, enabled: Bool = true) {
+            let row = NSMenuItem(title: title, action: selector, keyEquivalent: "")
+            row.target = self
+            row.image = Self.symbolIcon(icon)
+            row.isEnabled = enabled
+            replyVoiceMenu.addItem(row)
+        }
+        action("Preview Voice", #selector(previewReplyVoice), icon: "play.fill", enabled: !speech.isDictating)
+        action("Read Last Reply", #selector(replayReply), icon: "arrow.counterclockwise", enabled: speech.canReplay)
+        action("Stop Speaking", #selector(stopReplySpeech), icon: "stop.fill", enabled: speech.isSpeaking)
+        replyVoiceMenu.addItem(.separator())
+        let automatic = NSMenuItem(title: "Automatic — match reply language", action: #selector(replyVoicePicked(_:)), keyEquivalent: "")
+        automatic.target = self
+        automatic.image = selected == nil ? Self.symbolIcon("checkmark") : Self.blankIcon
+        automatic.toolTip = "Use the best installed voice for the reply's language, preferring Premium, Enhanced, then Siri voices."
+        replyVoiceMenu.addItem(automatic)
+        let groups = Dictionary(grouping: voices, by: \.language)
+        let preferred = Set((Locale.preferredLanguages + ["en", "fr"]).map { String($0.prefix(2)) })
+        let more = NSMenu()
+        more.autoenablesItems = false
+        for language in groups.keys.sorted() {
+            let name = Locale(identifier: "en").localizedString(forIdentifier: language) ?? language
+            let group = NSMenuItem(title: name, action: nil, keyEquivalent: "")
+            group.image = groups[language]!.contains { $0.id == selected?.id } ? Self.symbolIcon("checkmark") : Self.blankIcon
+            let list = NSMenu()
+            list.autoenablesItems = false
+            for voice in groups[language]! {
+                let row = NSMenuItem(title: voice.title, action: #selector(replyVoicePicked(_:)), keyEquivalent: "")
+                row.target = self
+                row.representedObject = voice.id
+                row.image = voice.id == selected?.id ? Self.symbolIcon("checkmark") : Self.blankIcon
+                list.addItem(row)
+            }
+            group.submenu = list
+            if preferred.contains(String(language.prefix(2))) || groups[language]!.contains(where: { $0.id == selected?.id }) {
+                replyVoiceMenu.addItem(group)
+            } else { more.addItem(group) }
+        }
+        if !more.items.isEmpty {
+            let other = NSMenuItem(title: "More Languages", action: nil, keyEquivalent: "")
+            other.submenu = more
+            replyVoiceMenu.addItem(other)
+        }
+        replyVoiceMenu.addItem(.separator())
+        action("Download Better Voices…", #selector(openReplyVoiceSettings), icon: "arrow.down.circle")
+    }
+
+    private let offerVoiceReply = NSMenuItem(title: "Offer Voice Reply", action: nil, keyEquivalent: "")
+    private func applyOfferVoiceReplyIcon() {
+        offerVoiceReply.image = AppDelegate.offersVoiceReply ? Self.symbolIcon("checkmark") : Self.blankIcon
+    }
+    @objc private func offerVoiceReplyClicked() {
+        AppDelegate.offersVoiceReply.toggle()
+        applyOfferVoiceReplyIcon()
+        Log.info("Offer Voice Reply \(AppDelegate.offersVoiceReply ? "on" : "off")")
+    }
+
+    @objc private func speakRepliesClicked() {
+        ReplySpeech.shared.setEnabled(!ReplySpeech.shared.isEnabled)
+        applyReplySpeechRows()
+    }
+    @objc private func replyVoicePicked(_ sender: NSMenuItem) {
+        ReplySpeech.shared.selectVoice(sender.representedObject as? String)
+        applyReplySpeechRows()
+        ReplySpeech.shared.preview()
+    }
+    @objc private func previewReplyVoice() { ReplySpeech.shared.preview() }
+    @objc private func replayReply() { ReplySpeech.shared.replay() }
+    @objc private func stopReplySpeech() { ReplySpeech.shared.stop(); applyReplySpeechRows() }
+    @objc private func openReplyVoiceSettings() {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.universalaccess?SpokenContent")!)
+    }
 
     private let autoAttachItem = NSMenuItem(title: "Auto-attach", action: nil, keyEquivalent: "")
     private let autoAttachSubmenu = NSMenu()

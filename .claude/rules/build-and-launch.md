@@ -18,6 +18,11 @@ Rules for `build-app.sh`, the icon it generates from `assets/`, what `main.swift
 name `wispr-relay` survives.
 Full history and reasoning: docs/journal.md — see the sections named after each rule below.
 
+## Stable local signing (2026-10-24)
+
+- Signing selection: `CODESIGN_IDENTITY` override → first line of `${WALKIE_HOME:-~/.walkie-talkie}/codesign-identity` → legacy `Victor Addons Local Code Signing` certificate → ad hoc only when nothing is configured. Keep personal certificate identifiers outside the repository.
+- An empty configured identity or signing failure stops the build; never silently fall back to ad hoc after a machine has selected a certificate. Keep the existing bundle ID and verify the designated requirement after signing. A certificate-based requirement allows later builds to satisfy the same identity; changing away from ad hoc may require one final permission approval.
+
 ## Diagnosing a stale bundle
 
 - **Read the bundle, not the repo, when a fix "did not take":
@@ -267,8 +272,7 @@ Full history and reasoning: docs/journal.md — see the sections named after eac
   the operator; `--force` (relay-restart.sh and the gate) goes past that one refusal only, asks a
   human at a terminal to type `force`, and still waits for Wispr and his hands.
 - **Every stand-down goes through the gate**: `relay-restart.sh` (`--build` stages ungated and swaps
-  only after the quit), `docs/shoot-overlay-states.sh` (`relay_wait_idle` before the shoot binary's
-  `SingleInstance` stands the app down), `helpers/wispr_loop.py`'s *Wispr alone* (the gate before
+  only after the quit), `docs/shoot-overlay-states.sh` formerly used the same gate; since the isolated-renderer backport (2026-10-24) it leaves the app running, `helpers/wispr_loop.py`'s *Wispr alone* (the gate before
   its `pkill`, outside the `try` whose `finally` opens the app), TD12 (`relay-restart.sh --dry-run`
   before its own SIGTERM). Not gated, on purpose: `build-app.sh` (swaps the bundle, never touches
   the process), `tools/vm-lab.sh deploy` (the guest's app), the Dock tile (his click; waits on
@@ -329,6 +333,27 @@ Full history and reasoning: docs/journal.md — see the sections named after eac
 - **Testable from a desk: `open "/Applications/Walkie Talkie.app"` on the running app sends the
   same reopen event the Dock does.** 1.3 s from the click to a re-bound relay.
   → journal: *The Dock tile restarts it (2026-09-14)*
+
+## The photo run sits beside the installed app and must not touch it (2026-10-21)
+
+- **Fork adaptation (2026-10-24):** `main.swift` runs the renderer directly under `RELAY_SHOOT`, before `AppDelegate` startup. This also avoids this fork's recovery-audio cleanup and background model services. `Outbox.prepare()` has a defensive shooting guard. No installed-app restart or idle gate is needed for the renderer.
+
+
+- **`RELAY_SHOOT` (`docs/shoot-overlay-states.sh`) is a second live process, not a replacement.**
+  `SingleInstance` matches by bundle id or executable path, and `.build/debug/WalkieTalkie` has
+  neither in common with the installed app (`bundle=<none>`), so nothing was ever stood down.
+  2026-10-21 17:07:18–45: the shooter's tap — newest, so first in the session chain — took
+  Victor's 🔼 / 🔼 ↑ / 🔼 ← for the whole shoot and recorded him with *its* engine (ElevenLabs)
+  on windows parked off-screen; the installed app logged nothing from 17:07:11 to 17:07:45.
+  Then the script's "put it back" `open -g` hit the still-running app as a **reopen event =
+  Dock-tile restart** (every shoot since 10-15 is followed ~1 s by `↻ restart asked from the
+  Dock tile`). Victor: *"I was pressing the dictation and had to restart"*.
+- **Under `RelayWindow.shooting`: no event tap, no Accessibility flash, no `Outbox.send`, no
+  `publishBound`, no `FromWalkieDevice.set`, no `markPrompting`** — the shooter quit used to
+  write `session_end` into the real outbox, clear `bound-tty`, and turn "From Walkie" off under
+  the running relay. The script no longer waits for idle, reads the binding or reopens the app.
+- **`relay.log` is opened `O_APPEND`.** It was a seek-to-end once, so two processes wrote at
+  their own offsets over each other's lines (the shoot's lines started mid-stamp, `0-21 17:07:18`).
 
 ## Do not
 

@@ -14,6 +14,13 @@ paths:
 
 Covers the shutter: what a shot is named, what travels to the agent, the on-screen confirmation, where files live, and how the highlighted text is read (shutter and watcher). Full history and reasoning: docs/journal.md — see the sections named after each rule below.
 
+## Explicit image legend (2026-10-24)
+
+- The prompt defines screenshot numbers, pointer tokens, and crop corners once. Coordinates are pixels in the original full-screen image, origin `(0,0)` at its top-left; crop corners are top-left → bottom-right, never coordinates in the resized copy or crop.
+- Every image reference spells out its complete filename after `📁/`. No suffix-only `-800px` or `-original.jpg` references. Folded rows keep the `screenshot-n` pattern and list the actual `n` values.
+- Crops may fold only when their original and small-copy names match the pattern and the small copies exist. Otherwise rows name the actual files, including collision suffixes; a missing small copy offers only the original.
+- `ArtifactLegendTests` exercises the real `artifactsClause` formatter with temporary sibling files, without recording or sending a prompt.
+
 ## The shot's name (2026-09-19 — it says the number, and nothing else)
 
 - **`screenshot-3-original.jpg`, `screenshot-3-800px.jpg`, and for a drag `screenshot-3.jpg`** (the region, unscaled). The digit is the picture's place in this dictation — 0 is the automatic context frame — and it is the same digit the sentence's token says (`📸3`). `ScreenCapture.stem` writes it, `ScreenCapture.number(of:)` reads it back, `sibling(of:)` computes the other two names from it. → journal: *The envelope becomes tokens where he made them (2026-09-19)*

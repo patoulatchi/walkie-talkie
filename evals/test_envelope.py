@@ -561,7 +561,7 @@ class AreaFrame(unittest.TestCase):
     def test_the_row_offers_the_cut_out_first_and_the_screen_behind_it(self):
         row = [r for r in self.line.splitlines() if "✂️" in r][-1]
         self.assertRegex(row, r"at 📁/screenshot-\d+(-\d+)?\.jpg;")
-        self.assertIn("full screen available at -800px and -original.jpg", row)
+        self.assertRegex(row, r"full screen: 📁/screenshot-\d+(-\d+)?-800px\.jpg; original: 📁/screenshot-\d+(-\d+)?-original\.jpg")
 
     def test_the_cut_out_matches_the_rectangle_and_is_not_scaled(self):
         zoom = self.area["zoom"]
@@ -726,13 +726,13 @@ class FoldedFrameRows(unittest.TestCase):
 
     def test_the_templated_row_still_says_both_widths(self):
         row = [r for r in self.line.splitlines() if r.startswith("[📸n = ")][0]
-        self.assertIn("📁/screenshot-n-800px.jpg, or", row)
+        self.assertIn("📁/screenshot-n-800px.jpg; original: 📁/screenshot-n-original.jpg", row)
         # No `at 800px width` since 2026-09-29 — the name says it
         # (`evals/envelope-width/`: 12/12 read 800 as the width).
         self.assertNotIn("px width", row)
         self.assertIn("-original.jpg", row)
         # The resolution is the one fact a reader cannot derive from a number.
-        self.assertRegex(row, r"-original\.jpg at \d+x\d+px\]$")
+        self.assertRegex(row, r"-original\.jpg at \d+x\d+px; n=[\d,]+\]$")
 
     def test_the_numbers_are_still_in_the_words(self):
         """Folding the rows may not cost the tokens — that is where `n` comes from.
@@ -776,7 +776,7 @@ class WisprFrameList(unittest.TestCase):
     def test_picture_zero_is_in_the_footer_with_pointer_and_clock(self):
         footer = self.line.split("\n\n", 1)[1]
         self.assertRegex(footer, r"\n\[📸0🖱️@\d+:\d+ auto at 0:00\]")
-        self.assertIn("[📸n = 📁/screenshot-n-800px.jpg, or -original.jpg at ", footer)
+        self.assertIn("[📸n = 📁/screenshot-n-800px.jpg; original: 📁/screenshot-n-original.jpg at ", footer)
         self.assertEqual(self.line.count(" auto"), 1)
         # A press the words did not take is listed the same way (pointer, clock).
         for n in (1, 2):

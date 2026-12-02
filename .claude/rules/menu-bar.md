@@ -355,6 +355,14 @@ and source should be selectable via menu too. those unavailable disabled"* — a
 
 ## The Halo row (2026-09-20, three destinations since 2026-09-21)
 
+- **`Disable on Battery` is the first row under `𝓯𝔁`, ticked by default** (2026-10-20, Victor: *"On
+  the battery I should not see any animation on my desktop. It eats the battery."*). `BatteryFx`:
+  `UserDefaults` `fxOffOnBattery`, the power source read at launch and on IOKit's
+  `IOPSNotificationCreateRunLoopSource` (never per sync). While held, `syncBorrowedGestures` keeps the
+  ring, rewind, coast, pin, dial and dock down — the chip, the orange outline and delivery are
+  untouched; an F7/F9 preview still plays. Plug in mid-sentence and the ring comes up on the spot.
+  `GET /test/state.fxOnBattery {on, onBattery, held}`.
+
 - **`Halo fx`, the shape `Engine` and `Mouse Gestures` have** — a readout with the
   list under the arrow, the tick drawn as an icon on the chosen row. The first row is today's
   film and the default; under a separator, the nine effects ported from the `voice-halo` page at
@@ -543,3 +551,25 @@ alone read a 🔽 → sentence as bound).
   it"*) — `StatusItem.boundIcon` at every state; the bare `walkie-idle` no longer means unbound
   there (the chip's `📍 Unbound` row and the Bind row do). `⏳` beside it still means the engine is
   loading.
+
+## Spoken replies (2026-10-24)
+
+- `Speak Replies` is a persistent switch, enabled by default. Turning it off stops ongoing speech.
+- `Reply Voice` holds Preview Voice, Read Last Reply, Stop Speaking, an automatic language-matching option,
+  installed voices grouped by language, and Download Better Voices (opens macOS Spoken Content / Read & Speak).
+  English, French and the Mac's preferred languages stay visible; other languages are under More Languages.
+- Automatic selection prefers Premium, then Enhanced, then Siri voices. No cloud service or paid API is used.
+  Voice selection previews once. Recording prevents playback, including previews; starting dictation stops speech.
+- `ReplySpeech` reads `/reply` answers, even when the sending terminal is in front, and completed quick answers.
+  It does not read partial streaming text, status annotations, URLs or fenced code. Replies received during recording
+  remain available through Read Last Reply but are not automatically queued.
+- The bundle contains `walkie-reply`. Startup creates `~/.local/bin/walkie-reply` when absent, without overwriting
+  existing tools. Generated question hints name that path explicitly, independently of the agent shell's PATH.
+
+## Offer Voice Reply (2026-11-18)
+
+- **A tick row under Reply Voice, off by default.** `AppDelegate.offersVoiceReply` (UserDefaults
+  `offerVoiceReply`) gates `questionHint`. Off, `terminalLine` and `replyAwareText` add no
+  `walkie-reply` instruction and take out any already in the text, so no prompt mentions it.
+  **Speak Replies** is separate: it only controls whether a received reply is read aloud.
+  `ReplyPromptTests` covers both states.
